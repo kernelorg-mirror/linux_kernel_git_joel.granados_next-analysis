@@ -1,19 +1,90 @@
 #!/usr/bin/env bash
 
-# Check if correct number of arguments provided
-if [ $# -ne 2 ]; then
-    echo "Usage: $0 <database_directory> <commit_id>"
-    exit 1
-fi
+BASENAME="$(basename "${BASH_SOURCE[0]}")"
 
-db_dir="$1"
-commit_id="$2"
+USAGE="Usage: ${BASENAME} ARGS [OPTIONS]
 
-# Check if directory exists
-if [ ! -d "$db_dir" ]; then
-    echo "Error: Directory '$db_dir' does not exist"
-    exit 1
-fi
+Lists the databases where the <commit_id> is found
+
+Args:
+  -c, --commit-id <commit_id>   The id of the commit to query
+  -d, --db <db_dir>             Database directory
+  -n, --linux-next <next_dir>   The linux-next directory
+
+Options:
+  -h, --help                    Display this help
+"
+
+_usage() {
+    if [[ $2 -ne 0 ]]; then
+        echo "$1" >&2
+        exit "$2"
+    fi
+    echo "$1"
+    exit 0
+}
+
+get_query_db_opts()
+{
+    local short="d:c:n:h"
+    local long="db:,commit-id:,linux-next:,help"
+
+    if ! tmp=$(getopt -o "$short" --long "$long" -n "$BASENAME" -- "$@"); then
+        exit 1
+    fi
+
+    eval set -- "$tmp"
+    unset tmp
+
+    while true; do
+      case "$1" in
+        '-c' | '--commit-id' )
+          commit_id="$2"; shift 2
+          ;;
+
+        '-d' | '--db' )
+          db_dir="$2"; shift 2
+          ;;
+
+        '-n' | '--linux-next' )
+          linux_next_dir="$2"; shift 2
+          ;;
+
+        '-h' | '--help' )
+          _usage "$USAGE" 0
+          ;;
+
+        '--' )
+          shift; break
+          ;;
+
+        * )
+          _usage "$USAGE" 1
+          ;;
+      esac
+    done
+
+    # check if needed args are thre
+    if [[ ! -v commit_id || ! -v db_dir ]]; then
+      echo "Error: Must define both Arguments: --commit_id and --db"
+      _usage "$USAGE" 1
+    fi
+
+    # Check if db directory exists
+    if [ ! -d "$db_dir" ]; then
+        echo "Error: Directory '$db_dir' does not exist"
+        exit 1
+    fi
+
+    # Check if git command exists
+    git_ok=1
+    if ! command -v git &> /dev/null; then
+        git_ok=0
+        echo "Msg: git command not found" >&2
+    fi
+}
+
+get_query_db_opts "$@"
 
 # Special case: list all files if commit_id is "list-tags"
 if [ "$commit_id" = "list-tags" ]; then
@@ -21,29 +92,34 @@ if [ "$commit_id" = "list-tags" ]; then
     exit 0
 fi
 
-# Check if git command exists
-if ! command -v git &> /dev/null; then
-    echo "Error: git command not found"
-    exit 1
-fi
+if [[ -v linux_next_dir && "$git_ok" -eq 1 ]]; then
+    # Calculate patch ID
+    patch_id=$(git -C "$linux_next_dir" show "$commit_id" | \
+      git -C "$linux_next_dir" patch-id --stable | cut -d' ' -f1)
+    if [ $? -ne 0 ]; then
+        echo "Msg: Failed to calculate patch ID" >&2
+        unset patch_id
+    fi
 
-# Calculate patch ID
-patch_id=$(git show "$commit_id" | git patch-id --stable | cut -d' ' -f1)
-if [ $? -ne 0 ]; then
-    echo "Error: Failed to calculate patch ID"
-    exit 1
-fi
-
-# Calculate subject hash
-subject_hash=$(git log --format=%s -n 1 "$commit_id" | sha256sum | cut -d' ' -f1)
-if [ $? -ne 0 ]; then
-    echo "Error: Failed to calculate subject hash"
-    exit 1
+    # Calculate subject hash
+    subject_hash=$(git -C "$linux_next_dir" log --format=%s -n 1 "$commit_id" | \
+      sha256sum | cut -d' ' -f1)
+    if [ $? -ne 0 ]; then
+        echo "Msg: Failed to calculate subject hash" >&2
+        unset subject_hash
+    fi
 fi
 
 # Find all matches and print unique filenames without path
 {
     grep -l "^${commit_id}" "$db_dir"/next-* 2>/dev/null
-    grep -l "^[^\t]*\t${patch_id}" "$db_dir"/next-* 2>/dev/null
-    grep -l "^[^\t]*\t[^\t]*\t${subject_hash}" "$db_dir"/next-* 2>/dev/null
+
+    if [[ -v patch_id ]]; then
+        grep -l "^[^\t]*\t${patch_id}" "$db_dir"/next-* 2>/dev/null
+    fi
+
+    if [[ -v subject_hash ]]; then
+        grep -l "^[^\t]*\t[^\t]*\t${subject_hash}" "$db_dir"/next-* 2>/dev/null
+    fi
+
 } | sed "s#^${db_dir}/##" | sort -u
