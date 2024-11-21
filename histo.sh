@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Check if correct number of arguments is provided
 if [ "$#" -lt 2 ]; then

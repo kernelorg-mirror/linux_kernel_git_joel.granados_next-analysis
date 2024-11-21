@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Check if correct number of arguments provided
 if [ $# -ne 2 ]; then
