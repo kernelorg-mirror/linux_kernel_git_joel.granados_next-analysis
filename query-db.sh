@@ -82,6 +82,11 @@ get_query_db_opts()
         git_ok=0
         echo "Msg: git command not found" >&2
     fi
+
+    # default to current directory for linux next dir
+    if [[ ! -v linux_next_dir ]]; then
+      linux_next_dir="./"
+    fi
 }
 
 get_query_db_opts "$@"
